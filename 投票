@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>在线实时投票 (JSONBin版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', system-ui, sans-serif; background-color: #f3f4f6; }
+        .fade-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        .voted-card { cursor: default; opacity: 0.9; background-color: #f9fafb; border-color: #e5e7eb; }
+        .progress-bar { transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+        .loading-overlay { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(255,255,255,0.8); z-index:50; display:flex; justify-content:center; align-items:center; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-10 px-4 relative">
+
+    <!-- 加载遮罩 -->
+    <div id="loading" class="loading-overlay hidden">
+        <div class="flex flex-col items-center">
+            <i class="fas fa-circle-notch fa-spin text-4xl text-indigo-600 mb-2"></i>
+            <span class="text-gray-600">同步数据中...</span>
+        </div>
+    </div>
+
+    <!-- 头部 -->
+    <header class="text-center mb-8 fade-in">
+        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-indigo-100 text-indigo-600 mb-4 shadow-sm">
+            <i class="fas fa-vote-yea text-3xl"></i>
+        </div>
+        <h1 class="text-3xl font-extrabold text-gray-900 tracking-tight">在线实时投票</h1>
+        <p class="text-gray-500 mt-2">轻量云存储 · 多人实时可见 · 每人限投一票</p>
+    </header>
+
+    <!-- 主容器 -->
+    <div class="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 fade-in" style="animation-delay: 0.1s;">
+        
+        <!-- 左侧：控制面板 -->
+        <div class="lg:col-span-4 space-y-6">
+            
+            <!-- 添加候选人 -->
+            <div class="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
+                <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                    <i class="fas fa-user-plus text-indigo-500"></i> 添加候选人
+                </h2>
+                
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wider">姓名</label>
+                        <input type="text" id="newCandidate" placeholder="例如：张三" 
+                            class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                    </div>
+                    
+                    <button onclick="addCandidate()" 
+                        class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2">
+                        <i class="fas fa-lock"></i> 安全添加
+                    </button>
+                </div>
+                
+                <div class="mt-4 p-3 bg-blue-50 rounded-lg border border-blue-100">
+                    <p class="text-xs text-blue-700 flex items-start gap-2">
+                        <i class="fas fa-shield-alt mt-0.5"></i>
+                        <span>添加需输入管理员密码。</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- 管理操作 -->
+            <div class="bg-white rounded-2xl shadow-lg p-6 border border-gray-100">
+                <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                    <i class="fas fa-cog text-gray-500"></i> 管理操作
+                </h2>
+                
+                <div class="space-y-3">
+                    <button onclick="resetAll()" class="w-full bg-white border border-red-100 hover:bg-red-50 text-red-600 font-medium py-2 rounded-lg transition flex items-center justify-center gap-2">
+                        <i class="fas fa-trash-alt"></i> 清空所有数据
+                    </button>
+                </div>
+                <p class="text-xs text-gray-400 mt-3 text-center">清空操作同样需要密码验证</p>
+            </div>
+        </div>
+
+        <!-- 右侧：投票展示 -->
+        <div class="lg:col-span-8 space-y-6">
+            
+            <!-- 统计概览 -->
+            <div class="grid grid-cols-2 gap-4">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 text-center">
+                    <div class="text-2xl font-bold text-indigo-600" id="statTotalVotes">0</div>
+                    <div class="text-xs text-gray-500 uppercase tracking-wide mt-1">总票数</div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 text-center">
+                    <div class="text-2xl font-bold text-emerald-600" id="statCandidates">0</div>
+                    <div class="text-xs text-gray-500 uppercase tracking-wide mt-1">候选人</div>
+                </div>
+            </div>
+
+            <!-- 投票列表 -->
+            <div class="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+                <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
+                    <h2 class="text-lg font-bold text-gray-800">实时投票区</h2>
+                    <span class="text-xs text-gray-400"><i class="fas fa-sync-alt"></i> 自动同步中</span>
+                </div>
+                
+                <div id="voteList" class="p-6 space-y-4 min-h-[300px]">
+                    <!-- 动态生成内容 -->
+                </div>
+                
+                <!-- 空状态 -->
+                <div id="emptyState" class="hidden flex-col items-center justify-center py-12 text-gray-400">
+                    <div class="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
+                        <i class="fas fa-inbox text-2xl"></i>
+                    </div>
+                    <p>暂无候选人，请在左侧添加</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. JSONBin 配置区域 (⚠️必须替换) ---
+        // 1. 访问 https://jsonbin.io/ 注册并登录
+        // 2. 创建一个新 Bin，复制其 ID (在 URL 中，例如 65xxxxxxxxxxxx)
+        // 3. 在 Dashboard 获取你的 API Key (Master Key)
+        const BIN_ID = "69f976f236566621a8275fe7";       // 替换为你的 Bin ID
+        const API_KEY = "$2a$10$HPEmGHzFCVSqZb7oOrk.8OU0dGNLvHvmZE9AgYl1EgKwOCbjdR8Y.";     // 替换为你的 API Key
+        
+        const BIN_URL = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
+
+        // --- 2. 本地状态 ---
+        let ADMIN_PASSWORD = "admin"; 
+        let myVote = localStorage.getItem('jb_vote_my_vote');
+        let currentData = [];
+        let isUpdating = false;
+
+        // --- 3. 核心逻辑：读写云端 ---
+
+        // 获取数据
+        async function fetchData() {
+            if(isUpdating) return;
+            isUpdating = true;
+            document.getElementById('loading').classList.remove('hidden');
+            
+            try {
+                const response = await fetch(BIN_URL, {
+                    headers: { 'X-Master-Key': API_KEY }
+                });
+                const result = await response.json();
+                
+                // JSONBin v3 返回结构: { record: { data: [...] }, metadata: ... }
+                const records = result.record.data || [];
+                currentData = records;
+                render(currentData);
+            } catch (error) {
+                console.error("Fetch Error:", error);
+                // 如果是首次使用且 Bin 为空，可能会报错，忽略并渲染空状态
+                if(currentData.length === 0) render([]);
+            } finally {
+                isUpdating = false;
+                document.getElementById('loading').classList.add('hidden');
+            }
+        }
+
+        // 保存数据 (全量覆盖)
+        async function saveData(newData) {
+            document.getElementById('loading').classList.remove('hidden');
+            try {
+                await fetch(BIN_URL, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Master-Key': API_KEY
+                    },
+                    body: JSON.stringify({ data: newData })
+                });
+                currentData = newData;
+                render(currentData);
+                return true;
+            } catch (error) {
+                alert("保存失败，请检查网络或配置");
+                console.error(error);
+                return false;
+            } finally {
+                document.getElementById('loading').classList.add('hidden');
+            }
+        }
+
+        // --- 4. 功能函数 ---
+
+        // 添加候选人
+        async function addCandidate() {
+            const input = document.getElementById('newCandidate');
+            const name = input.value.trim();
+            if (!name) return alert('请输入候选人姓名');
+            
+            const pwd = prompt("🔒 安全验证\n请输入管理员密码以添加候选人：");
+            if (!pwd) return;
+            
+            // 密码验证
+            const now = new Date();
+            const timePwd = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+            if (pwd !== ADMIN_PASSWORD && pwd !== timePwd) {
+                return alert("❌ 密码错误！");
+            }
+
+            const newCandidate = {
+                id: Date.now().toString(), // 简单 ID 生成
+                name: name,
+                votes: 0,
+                createdAt: new Date().toISOString()
+            };
+
+            const success = await saveData([...currentData, newCandidate]);
+            if(success) {
+                input.value = '';
+                alert("✅ 候选人添加成功");
+            }
+        }
+
+        // 投票
+        async function vote(id) {
+            if (myVote) {
+                return alert(`⚠️ 您已投过票啦！\n每人仅限一票。`);
+            }
+
+            // 乐观更新：先本地修改，再提交
+            const newData = currentData.map(c => {
+                if(c.id === id) {
+                    return { ...c, votes: c.votes + 1 };
+                }
+                return c;
+            });
+
+            // 简单的并发控制提示
+            if(isUpdating) return alert("数据同步中，请稍后再试");
+
+            const success = await saveData(newData);
+            if(success) {
+                myVote = id;
+                localStorage.setItem('jb_vote_my_vote', id);
+                alert("✅ 投票成功！");
+            }
+        }
+
+        // 清空数据
+        async function resetAll() {
+            const pwd = prompt("🔒 高危操作验证\n请输入管理员密码以清空所有数据：");
+            if (!pwd) return;
+            
+            const now = new Date();
+            const timePwd = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+            
+            if (pwd !== ADMIN_PASSWORD && pwd !== timePwd) {
+                return alert("❌ 密码错误！");
+            }
+
+            if(!confirm('⚠️ 警告：此操作将永久删除所有投票数据！\n确定继续吗？')) return;
+
+            const success = await saveData([]);
+            if(success) {
+                localStorage.removeItem('jb_vote_my_vote');
+                myVote = null;
+                alert("✅ 数据已清空");
+            }
+        }
+
+        // --- 5. 渲染界面 ---
+        function render(candidates) {
+            const listContainer = document.getElementById('voteList');
+            const emptyState = document.getElementById('emptyState');
+            
+            // 统计
+            const totalVotes = candidates.reduce((sum, c) => sum + (c.votes || 0), 0);
+            document.getElementById('statTotalVotes').textContent = totalVotes;
+            document.getElementById('statCandidates').textContent = candidates.length;
+
+            if (candidates.length === 0) {
+                listContainer.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                emptyState.classList.add('flex');
+                return;
+            }
+            emptyState.classList.add('hidden');
+            emptyState.classList.remove('flex');
+
+            // 排序：票数高的在前
+            candidates.sort((a, b) => b.votes - a.votes);
+            const maxVotes = Math.max(...candidates.map(c => c.votes), 1);
+
+            listContainer.innerHTML = candidates.map(c => {
+                const percentage = totalVotes === 0 ? 0 : ((c.votes / totalVotes) * 100).toFixed(1);
+                const widthPercent = (c.votes / maxVotes) * 100;
+                const hasVotedAny = !!myVote;
+                const hasVotedForThis = myVote == c.id;
+                
+                const cardClass = hasVotedAny ? 'voted-card' : 'bg-white card-hover cursor-pointer';
+                const clickAttr = hasVotedAny ? '' : `onclick="vote('${c.id}')"`;
+
+                return `
+                <div class="group relative border border-gray-100 rounded-xl p-4 shadow-sm transition-all ${cardClass}" ${clickAttr}>
+                    <div class="flex justify-between items-end mb-2 relative z-10">
+                        <div class="flex items-center gap-3">
+                            <span class="font-bold text-gray-800 text-lg">${c.name}</span>
+                            ${hasVotedForThis ? '<span class="voted-badge"><i class="fas fa-check-circle"></i> 已选</span>' : ''}
+                        </div>
+                        <div class="text-right">
+                            <span class="block text-2xl font-bold text-indigo-600 leading-none">${c.votes}</span>
+                            <span class="text-xs text-gray-400">votes</span>
+                        </div>
+                    </div>
+                    
+                    <div class="w-full bg-gray-100 rounded-full h-3 overflow-hidden">
+                        <div class="bg-gradient-to-r from-indigo-500 to-purple-500 h-3 rounded-full progress-bar" style="width: ${widthPercent}%"></div>
+                    </div>
+                    
+                    <div class="mt-2 text-xs text-gray-400 flex justify-between">
+                        <span>${percentage}% 支持率</span>
+                    </div>
+                </div>
+                `;
+            }).join('');
+        }
+
+        // 回车添加
+        document.getElementById('newCandidate').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') addCandidate();
+        });
+
+        // 启动
+        fetchData();
+        // 每 5 秒轮询一次最新数据
+        setInterval(fetchData, 5000);
+
+    </script>
+</body>
+</html>
